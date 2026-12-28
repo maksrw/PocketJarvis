@@ -122,7 +122,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        reactorView = ArcReactorView(this).apply {
+                reactorView = ArcReactorView(this).apply {
+            isClickable = true
+            isFocusable = true
             layoutParams = FrameLayout.LayoutParams(460, 460, Gravity.CENTER)
             setOnClickListener {
                 if (!isRunning) {
@@ -131,7 +133,8 @@ class MainActivity : AppCompatActivity() {
                     stopJarvisService()
                 }
             }
-        }
+                }
+                
 
         reactorContainer.addView(reactorView)
         rootLayout.addView(reactorContainer)
