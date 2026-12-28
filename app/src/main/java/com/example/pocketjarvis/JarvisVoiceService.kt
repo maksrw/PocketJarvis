@@ -82,7 +82,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
                 val recognizer = Recognizer(voskModel, 16000.0f)
                 speechService = SpeechService(recognizer, 16000.0f)
                 speechService?.startListening(this)
-                speak("Системы запущены. Скажите Джарвис или Слушай перед вопросом.")
+                speak("Системы запущены. Я слушаю.")
             } catch (e: Exception) {
                 speak("Ошибка запуска: ${e.message}")
             }
@@ -93,23 +93,81 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         if (hypothesis.isNullOrEmpty() || isSpeaking || isThinking) return
         val rawText = JSONObject(hypothesis).optString("text", "").trim().lowercase()
 
-        // Реагируем только на слово-активатор, чтобы игнорировать шум и шорохи
         val triggers = listOf("джарвис", "слушай", "ассистент")
         val matchedTrigger = triggers.firstOrNull { rawText.startsWith(it) } ?: return
 
-        val question = rawText.removePrefix(matchedTrigger).trim()
-        if (question.length > 3) {
-            isThinking = true
-            speechService?.setPause(true)
-            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150) // Короткий сигнал: вопрос принят
-            generateReply(question)
+        val command = rawText.removePrefix(matchedTrigger).trim()
+        if (command.length <= 2) return
+
+        // 1. Проверяем, не команда ли это на запуск приложения
+        val openPrefixes = listOf("открой ", "запусти ", "включи ")
+        val matchedOpen = openPrefixes.firstOrNull { command.startsWith(it) }
+        if (matchedOpen != null) {
+            val appName = command.removePrefix(matchedOpen).trim()
+            if (tryOpenApp(appName)) return
         }
+
+        // 2. Иначе отправляем вопрос в нейросеть Gemma
+        isThinking = true
+        speechService?.setPause(true)
+        toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+        generateReply(command)
+    }
+
+    // Поиск и мгновенный запуск любого установленного приложения по имени
+    private fun tryOpenApp(spokenName: String): Boolean {
+        val pm = packageManager
+        val aliases = mapOf(
+            "телеграм" to "telegram",
+            "телеграмм" to "telegram",
+            "ватсап" to "whatsapp",
+            "вотсап" to "whatsapp",
+            "ютуб" to "youtube",
+            "ютюб" to "youtube",
+            "браузер" to "chrome",
+            "хром" to "chrome",
+            "настройки" to "settings",
+            "калькулятор" to "calculator",
+            "камеру" to "camera",
+            "камера" to "camera",
+            "галерею" to "gallery",
+            "галерея" to "gallery",
+            "карты" to "maps"
+        )
+        val searchName = aliases[spokenName] ?: spokenName
+
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+        for (info in apps) {
+            val label = info.loadLabel(pm).toString().lowercase()
+            val pkg = info.activityInfo.packageName.lowercase()
+            if (label.contains(searchName) || pkg.contains(searchName)) {
+                val launchIntent = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launchIntent)
+                    speak("Открываю ${info.loadLabel(pm)}")
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun generateReply(prompt: String) {
         thread {
             try {
-                val fullPrompt = "Отвечай на русском языке максимально кратко, в 1-2 предложения, без списков и символов. Вопрос: $prompt"
+                val memoryFile = File("/storage/emulated/0/Download/memory.txt")
+                val personalContext = if (memoryFile.exists()) {
+                    val content = memoryFile.readText(Charsets.UTF_8).take(1500)
+                    "Используй эти личные заметки пользователя для ответа:\n$content\n\n"
+                } else {
+                    ""
+                }
+
+                val fullPrompt = "${personalContext}Отвечай на русском языке максимально кратко, в 1-2 предложения, без списков и символов. Вопрос: $prompt"
                 val reply = llmInference?.generateResponse(fullPrompt)?.trim() ?: ""
                 if (reply.isNotEmpty()) {
                     speak(reply)
