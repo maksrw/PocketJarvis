@@ -1,222 +1,176 @@
 package com.example.pocketjarvis
 
-import android.app.*
-import android.content.Intent
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.Manifest
+import android.content.*
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.IBinder
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import androidx.core.app.NotificationCompat
-import com.google.mediapipe.tasks.genai.llminference.LlmInference
-import org.json.JSONObject
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
-import java.io.File
-import java.util.*
-import kotlin.concurrent.thread
+import android.os.Environment
+import android.provider.Settings
+import android.text.method.ScrollingMovementMethod
+import android.view.Gravity
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 
-class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitListener {
+class MainActivity : AppCompatActivity() {
 
-    private var speechService: SpeechService? = null
-    private lateinit var tts: TextToSpeech
-    private var llmInference: LlmInference? = null
-    private var isSpeaking = false
-    private var isThinking = false
-    private val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
+    private var speakErrorsMode = false // false = текстом, true = в наушники
+    private lateinit var tvErrorLog: TextView
+    private lateinit var btnToggleMode: Button
 
-    private val llmModelPath = "/storage/emulated/0/Download/gemma2-2b-it-cpu-int8.task"
-    private val voskModelPath = "/storage/emulated/0/Download/vosk-model-small-ru-0.22"
-
-    override fun onCreate() {
-        super.onCreate()
-        startForegroundNotification()
-        routeAudioToBluetooth()
-        tts = TextToSpeech(this, this)
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            tts.language = Locale("ru", "RU")
-            tts.setSpeechRate(1.15f)
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    isSpeaking = true
-                    speechService?.setPause(true)
-                }
-
-                override fun onDone(utteranceId: String?) {
-                    isSpeaking = false
-                    isThinking = false
-                    speechService?.setPause(false)
-                }
-
-                override fun onError(utteranceId: String?) {
-                    isSpeaking = false
-                    isThinking = false
-                    speechService?.setPause(false)
-                }
-            })
-            loadModelsAndStart()
+    private val errorReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val error = intent?.getStringExtra("ERROR_TEXT") ?: return
+            tvErrorLog.text = error
         }
     }
 
-    private fun loadModelsAndStart() {
-        thread {
-            try {
-                speak("Загружаю нейросеть, подождите несколько секунд.")
-                if (!File(llmModelPath).exists()) {
-                    speak("Файл модели не найден в папке загрузок.")
-                    return@thread
-                }
-                val options = LlmInference.LlmInferenceOptions.builder()
-                    .setModelPath(llmModelPath)
-                    .setMaxTokens(160)
-                    .build()
-                llmInference = LlmInference.createFromOptions(this, options)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
-                val voskModel = Model(voskModelPath)
-                val recognizer = Recognizer(voskModel, 16000.0f)
-                speechService = SpeechService(recognizer, 16000.0f)
-                speechService?.startListening(this)
-                speak("Системы запущены. Я слушаю.")
-            } catch (e: Exception) {
-                speak("Ошибка запуска: ${e.message}")
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 60, 40, 40)
+            setBackgroundColor(Color.parseColor("#121212"))
+        }
+
+        val title = TextView(this).apply {
+            text = "PocketJarvis"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 30)
+        }
+        root.addView(title)
+
+        val btnStart = Button(this).apply {
+            text = "▶ Запустить ассистента"
+            setOnClickListener {
+                checkPermissionsAndStart()
             }
         }
-    }
+        root.addView(btnStart)
 
-    override fun onResult(hypothesis: String?) {
-        if (hypothesis.isNullOrEmpty() || isSpeaking || isThinking) return
-        val rawText = JSONObject(hypothesis).optString("text", "").trim().lowercase()
-
-        val triggers = listOf("джарвис", "слушай", "ассистент")
-        val matchedTrigger = triggers.firstOrNull { rawText.startsWith(it) } ?: return
-
-        val command = rawText.removePrefix(matchedTrigger).trim()
-        if (command.length <= 2) return
-
-        val openPrefixes = listOf("открой ", "запусти ", "включи ")
-        val matchedOpen = openPrefixes.firstOrNull { command.startsWith(it) }
-        if (matchedOpen != null) {
-            val appName = command.removePrefix(matchedOpen).trim()
-            if (tryOpenApp(appName)) return
-        }
-
-        isThinking = true
-        speechService?.setPause(true)
-        toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
-        generateReply(command)
-    }
-
-    private fun tryOpenApp(spokenName: String): Boolean {
-        val pm = packageManager
-        val aliases = mapOf(
-            "телеграм" to "telegram",
-            "телеграмм" to "telegram",
-            "ватсап" to "whatsapp",
-            "вотсап" to "whatsapp",
-            "ютуб" to "youtube",
-            "ютюб" to "youtube",
-            "браузер" to "chrome",
-            "хром" to "chrome",
-            "настройки" to "settings",
-            "калькулятор" to "calculator",
-            "камеру" to "camera",
-            "камера" to "camera",
-            "галерею" to "gallery",
-            "галерея" to "gallery",
-            "карты" to "maps"
-        )
-        val searchName = aliases[spokenName] ?: spokenName
-
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        val apps = pm.queryIntentActivities(mainIntent, 0)
-        for (info in apps) {
-            val label = info.loadLabel(pm).toString().lowercase()
-            val pkg = info.activityInfo.packageName.lowercase()
-            if (label.contains(searchName) || pkg.contains(searchName)) {
-                val launchIntent = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
-                if (launchIntent != null) {
-                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(launchIntent)
-                    speak("Открываю ${info.loadLabel(pm)}")
-                    return true
-                }
+        val btnStop = Button(this).apply {
+            text = "⏹ Остановить ассистента"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, JarvisVoiceService::class.java))
+                tvErrorLog.text = "Сервис остановлен."
             }
         }
-        return false
-    }
+        root.addView(btnStop)
 
-    private fun generateReply(prompt: String) {
-        thread {
-            try {
-                val memoryFile = File("/storage/emulated/0/Download/memory.txt")
-                val personalContext = if (memoryFile.exists()) {
-                    val content = memoryFile.readText(Charsets.UTF_8).take(1500)
-                    "Используй эти личные заметки пользователя для ответа:\n$content\n\n"
+        btnToggleMode = Button(this).apply {
+            text = "Ошибки: Текстом на экран"
+            setOnClickListener {
+                speakErrorsMode = !speakErrorsMode
+                text = if (speakErrorsMode) {
+                    "Ошибки: В наушники (голосом)"
                 } else {
-                    ""
+                    "Ошибки: Текстом на экран"
                 }
-
-                val fullPrompt = "${personalContext}Отвечай на русском языке максимально кратко, в 1-2 предложения, без списков и символов. Вопрос: $prompt"
-                val reply = llmInference?.generateResponse(fullPrompt)?.trim() ?: ""
-                if (reply.isNotEmpty()) {
-                    speak(reply)
+                val intent = Intent(this@MainActivity, JarvisVoiceService::class.java).apply {
+                    putExtra("SPEAK_ERRORS", speakErrorsMode)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent)
                 } else {
-                    isThinking = false
-                    speechService?.setPause(false)
+                    startService(intent)
                 }
-            } catch (e: Exception) {
-                isThinking = false
-                speak("Сбой генерации.")
             }
+        }
+        root.addView(btnToggleMode)
+
+        val btnCopy = Button(this).apply {
+            text = "📋 Скопировать текст ошибки"
+            setOnClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newPlainText("JarvisError", tvErrorLog.text)
+                clipboard.setPrimaryClip(clip)
+                Toast.makeText(this@MainActivity, "Текст скопирован", Toast.LENGTH_SHORT).show()
+            }
+        }
+        root.addView(btnCopy)
+
+        val logLabel = TextView(this).apply {
+            text = "Статус и текст ошибок:"
+            textSize = 14f
+            setTextColor(Color.LTGRAY)
+            setPadding(0, 30, 0, 10)
+        }
+        root.addView(logLabel)
+
+        tvErrorLog = TextView(this).apply {
+            text = "Ожидание запуска..."
+            textSize = 14f
+            setTextColor(Color.parseColor("#80CBC4"))
+            setBackgroundColor(Color.parseColor("#1E1E1E"))
+            setPadding(24, 24, 24, 24)
+            movementMethod = ScrollingMovementMethod()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        root.addView(tvErrorLog)
+
+        setContentView(root)
+    }
+
+    private fun checkPermissionsAndStart() {
+        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            tvErrorLog.text = "Откроются настройки: включите «Доступ ко всем файлам» для PocketJarvis и нажмите Запуск снова."
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+            return
+        }
+
+        tvErrorLog.text = "Запуск сервиса... Подождите 5–15 секунд."
+        val serviceIntent = Intent(this, JarvisVoiceService::class.java).apply {
+            putExtra("SPEAK_ERRORS", speakErrorsMode)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
         }
     }
 
-    private fun speak(text: String) {
-        val params = Bundle()
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "JARVIS_ID")
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter("JARVIS_ERROR_EVENT")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(errorReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(errorReceiver, filter)
+        }
     }
 
-    private fun routeAudioToBluetooth() {
-        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.startBluetoothSco()
-        audioManager.isBluetoothScoOn = true
-    }
-
-    private fun startForegroundNotification() {
-        val channelId = "jarvis_voice"
-        val channel = NotificationChannel(channelId, "PocketJarvis", NotificationManager.IMPORTANCE_LOW)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("PocketJarvis активен")
-            .setContentText("Жду команду «Джарвис» или «Слушай»")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .build()
-
-        startForeground(1, notification)
-    }
-
-    override fun onPartialResult(hypothesis: String?) {}
-    override fun onFinalResult(hypothesis: String?) {}
-    override fun onError(exception: Exception?) {}
-    override fun onTimeout() {}
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onDestroy() {
-        speechService?.stop()
-        speechService?.shutdown()
-        llmInference?.close()
-        tts.shutdown()
-        toneGen.release()
-        super.onDestroy()
+    override fun onPause() {
+        super.onPause()
+        unregisterReceiver(errorReceiver)
     }
 }
