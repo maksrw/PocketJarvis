@@ -33,7 +33,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private var userTitle = "сэр"
     private val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
 
-    private val llmModelPath = "/storage/emulated/0/Download/gemma2-2b-it-cpu-int8.task"
+    private val llmModelPath = "/storage/emulated/0/Download/gemma2-2b-it-cpu-int8.bin"
     private val voskModelPath = "/storage/emulated/0/Download/vosk-model-small-ru-0.22"
     private val lawsFolderPath = "/storage/emulated/0/Download/laws"
 
