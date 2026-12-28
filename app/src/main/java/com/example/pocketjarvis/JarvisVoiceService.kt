@@ -29,6 +29,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private var isThinking = false
     private var isStarted = false
     private var speakErrors = false
+    private var userTitle = "сэр"
     private val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
 
     private val llmModelPath = "/storage/emulated/0/Download/gemma2-2b-it-cpu-int8.task"
@@ -42,8 +43,17 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent != null && intent.hasExtra("SPEAK_ERRORS")) {
-            speakErrors = intent.getBooleanExtra("SPEAK_ERRORS", false)
+        if (intent != null) {
+            if (intent.hasExtra("SPEAK_ERRORS")) {
+                speakErrors = intent.getBooleanExtra("SPEAK_ERRORS", false)
+            }
+            if (intent.hasExtra("USER_TITLE")) {
+                userTitle = intent.getStringExtra("USER_TITLE") ?: "сэр"
+            }
+            val textCmd = intent.getStringExtra("TEXT_COMMAND")
+            if (!textCmd.isNullOrEmpty()) {
+                processUserCommand(textCmd)
+            }
         }
         return START_STICKY
     }
@@ -51,7 +61,8 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale("ru", "RU")
-            tts.setSpeechRate(1.15f)
+            tts.setPitch(0.85f)
+            tts.setSpeechRate(1.08f)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     isSpeaking = true
@@ -80,7 +91,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private fun loadModelsAndStart() {
         thread {
             try {
-                speak("Загружаю нейросеть, подождите несколько секунд.")
+                speak("Загружаю нейросеть, подождите несколько секунд, $userTitle.")
                 if (!File(llmModelPath).exists()) {
                     handleError(Exception("Файл модели не найден: $llmModelPath"))
                     return@thread
@@ -101,14 +112,14 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
                 speechService = SpeechService(recognizer, 16000.0f)
                 speechService?.startListening(this)
 
-                sendStatusToUi("Системы запущены. Я слушаю.")
-                speak("Системы запущены. Я слушаю.")
+                val readyMsg = "Системы запущены. К вашим услугам, $userTitle. Я слушаю."
+                sendStatusToUi(readyMsg)
+                speak(readyMsg)
             } catch (e: Exception) {
                 handleError(e)
             }
         }
     }
-
     private fun handleError(e: Exception) {
         val errorText = "${e.javaClass.simpleName}: ${e.message}\n\n${e.stackTraceToString().take(800)}"
 
@@ -119,7 +130,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         sendStatusToUi(errorText)
 
         if (speakErrors) {
-            speak("Ошибка запуска: ${e.message}")
+            speak("Ошибка запуска, $userTitle: ${e.message}")
         } else {
             val notification = NotificationCompat.Builder(this, "jarvis_voice")
                 .setContentTitle("Ошибка PocketJarvis")
@@ -149,6 +160,11 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         val command = rawText.removePrefix(matchedTrigger).trim()
         if (command.length <= 2) return
 
+        processUserCommand(command)
+    }
+
+    private fun processUserCommand(rawCommand: String) {
+        val command = rawCommand.trim().lowercase()
         val openPrefixes = listOf("открой ", "запусти ", "включи ")
         val matchedOpen = openPrefixes.firstOrNull { command.startsWith(it) }
         if (matchedOpen != null) {
@@ -156,10 +172,15 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             if (tryOpenApp(appName)) return
         }
 
+        if (llmInference == null) {
+            sendStatusToUi("Нейросеть ещё загружается, $userTitle. Подождите немного.")
+            return
+        }
+
         isThinking = true
         speechService?.setPause(true)
         toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
-        generateReply(command)
+        generateReply(rawCommand)
     }
 
     private fun tryOpenApp(spokenName: String): Boolean {
@@ -195,7 +216,9 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
                 if (launchIntent != null) {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(launchIntent)
-                    speak("Открываю ${info.loadLabel(pm)}")
+                    val msg = "Открываю ${info.loadLabel(pm)}, $userTitle."
+                    sendStatusToUi(msg)
+                    speak(msg)
                     return true
                 }
             }
@@ -214,9 +237,10 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
                     ""
                 }
 
-                val fullPrompt = "${personalContext}Отвечай на русском языке максимально кратко, в 1-2 предложения, без списков и символов. Вопрос: $prompt"
+                val fullPrompt = "${personalContext}Ты — голосовой ИИ-помощник Джарвис. Обращайся к пользователю «$userTitle», отвечай на русском языке вежливо и максимально кратко (1-2 предложения), без списков и символов. Вопрос: $prompt"
                 val reply = llmInference?.generateResponse(fullPrompt)?.trim() ?: ""
                 if (reply.isNotEmpty()) {
+                    sendStatusToUi("Джарвис: $reply")
                     speak(reply)
                 } else {
                     isThinking = false
@@ -250,8 +274,8 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         }
 
         val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("PocketJarvis активен")
-            .setContentText("Жду команду «Джарвис» или «Слушай»")
+            .setContentTitle("J.A.R.V.I.S. активен")
+            .setContentText("Жду команду «Джарвис» или «Слушай», $userTitle")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
 
