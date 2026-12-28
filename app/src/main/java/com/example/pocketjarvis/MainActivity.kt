@@ -458,13 +458,18 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         unregisterReceiver(statusReceiver)
     }
-    class ArcReactorView(context: Context) : View(context) {
-        private var mainColor = Color.parseColor("#00E5FF")
+        class ArcReactorView(context: Context) : View(context) {
+        private var mainColor = Color.parseColor("#FF1744")
         private var active = false
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
+        init {
+            setLayerType(LAYER_TYPE_SOFTWARE, null)
+        }
+
         fun setThemeColor(color: Int) {
-            mainColor = color
+            // Сохраняем красный цвет для реактора по желанию
+            mainColor = Color.parseColor("#FF1744")
             invalidate()
         }
 
@@ -477,27 +482,45 @@ class MainActivity : AppCompatActivity() {
             super.onDraw(canvas)
             val cx = width / 2f
             val cy = height / 2f
-            val maxR = minOf(cx, cy) - 16f
+            val maxR = minOf(cx, cy) - 24f
 
+            val redRingColor = Color.parseColor("#FF1744")
+
+            // 1. Внешнее красное кольцо
+            paint.clearShadowLayer()
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 6f
-            paint.color = mainColor
-            paint.alpha = if (active) 255 else 110
+            paint.color = redRingColor
+            paint.alpha = if (active) 255 else 150
+            if (active) {
+                paint.setShadowLayer(18f, 0f, 0f, redRingColor)
+            }
             canvas.drawCircle(cx, cy, maxR, paint)
 
-            paint.strokeWidth = 14f
-            val rect = RectF(cx - maxR * 0.78f, cy - maxR * 0.78f, cx + maxR * 0.78f, cy + maxR * 0.78f)
+            // 2. Сегментированное красное кольцо реактора
+            paint.strokeWidth = 15f
+            val rect = RectF(cx - maxR * 0.76f, cy - maxR * 0.76f, cx + maxR * 0.76f, cy + maxR * 0.76f)
             for (i in 0 until 8) {
                 canvas.drawArc(rect, i * 45f + 6f, 33f, false, paint)
             }
 
-            paint.strokeWidth = 4f
-            canvas.drawCircle(cx, cy, maxR * 0.52f, paint)
+            // 3. Внутренний красный обод вокруг ядра
+            paint.strokeWidth = 5f
+            canvas.drawCircle(cx, cy, maxR * 0.48f, paint)
 
+            // 4. Ядро реактора в центре: при включении ярко-белое со свечением, при выключении — тёмно-красное
             paint.style = Paint.Style.FILL
-            paint.alpha = if (active) 210 else 60
-            canvas.drawCircle(cx, cy, maxR * 0.34f, paint)
+            if (active) {
+                paint.color = Color.WHITE
+                paint.alpha = 255
+                paint.setShadowLayer(32f, 0f, 0f, Color.WHITE)
+                canvas.drawCircle(cx, cy, maxR * 0.34f, paint)
+            } else {
+                paint.clearShadowLayer()
+                paint.color = redRingColor
+                paint.alpha = 70
+                canvas.drawCircle(cx, cy, maxR * 0.32f, paint)
+            }
         }
     }
 }
-
