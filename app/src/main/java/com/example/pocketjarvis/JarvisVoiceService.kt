@@ -99,7 +99,6 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         val command = rawText.removePrefix(matchedTrigger).trim()
         if (command.length <= 2) return
 
-        // 1. Проверяем, не команда ли это на запуск приложения
         val openPrefixes = listOf("открой ", "запусти ", "включи ")
         val matchedOpen = openPrefixes.firstOrNull { command.startsWith(it) }
         if (matchedOpen != null) {
@@ -107,14 +106,12 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             if (tryOpenApp(appName)) return
         }
 
-        // 2. Иначе отправляем вопрос в нейросеть Gemma
         isThinking = true
         speechService?.setPause(true)
         toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
         generateReply(command)
     }
 
-    // Поиск и мгновенный запуск любого установленного приложения по имени
     private fun tryOpenApp(spokenName: String): Boolean {
         val pm = packageManager
         val aliases = mapOf(
