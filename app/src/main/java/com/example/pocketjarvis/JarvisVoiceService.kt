@@ -371,3 +371,122 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         isThinking = true
         speechService?.setPause(true)
         toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+        generateReply(rawCommand)
+    }
+
+    private fun tryOpenApp(spokenName: String): Boolean {
+        val pm = packageManager
+        val aliases = mapOf(
+            "телеграм" to "telegram",
+            "телеграмм" to "telegram",
+            "ватсап" to "whatsapp",
+            "вотсап" to "whatsapp",
+            "ютуб" to "youtube",
+            "ютюб" to "youtube",
+            "браузер" to "chrome",
+            "хром" to "chrome",
+            "настройки" to "settings",
+            "калькулятор" to "calculator",
+            "камеру" to "camera",
+            "камера" to "camera",
+            "галерею" to "gallery",
+            "галерея" to "gallery",
+            "карты" to "maps"
+        )
+        val searchName = aliases[spokenName] ?: spokenName
+
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+        for (info in apps) {
+            val label = info.loadLabel(pm).toString().lowercase()
+            val pkg = info.activityInfo.packageName.lowercase()
+            if (label.contains(searchName) || pkg.contains(searchName)) {
+                val launchIntent = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launchIntent)
+                    val msg = "Открываю ${info.loadLabel(pm)}, $userTitle."
+                    sendStatusToUi(msg)
+                    speak(msg)
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun generateReply(prompt: String) {
+        thread {
+            try {
+                val memoryFile = File("/storage/emulated/0/Download/memory.txt")
+                val personalContext = if (memoryFile.exists()) {
+                    val content = memoryFile.readText(Charsets.UTF_8).take(600)
+                    "Личные заметки:\n$content\n\n"
+                } else {
+                    ""
+                }
+
+                val legalContext = searchLegalKnowledge(prompt)
+
+                val fullPrompt = "${personalContext}${legalContext}Ты — голосовой ИИ-помощник Джарвис. Обращайся к пользователю «$userTitle». Если выше приведены выдержки из базы знаний, опирайся в первую очередь на них. Отвечай на русском языке вежливо, точно и кратко (2-3 предложения), без списков и спецсимволов. Вопрос: $prompt"
+                val reply = llmInference?.generateResponse(fullPrompt)?.trim() ?: ""
+                if (reply.isNotEmpty()) {
+                    sendStatusToUi("Джарвис: $reply")
+                    speak(reply)
+                } else {
+                    isThinking = false
+                    speechService?.setPause(false)
+                }
+            } catch (e: Exception) {
+                isThinking = false
+                speechService?.setPause(false)
+                handleError(e)
+            }
+        }
+    }
+
+    private fun speak(text: String) {
+        val params = Bundle()
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "JARVIS_ID")
+    }
+
+    private fun routeAudioToBluetooth() {
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        audioManager.startBluetoothSco()
+        audioManager.isBluetoothScoOn = true
+    }
+
+    private fun startForegroundNotification() {
+        val channelId = "jarvis_voice"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(channelId, "PocketJarvis", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("J.A.R.V.I.S. активен")
+            .setContentText("Жду команду «Джарвис» или «Слушай», $userTitle")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .build()
+
+        startForeground(1, notification)
+    }
+
+    override fun onPartialResult(hypothesis: String?) {}
+    override fun onFinalResult(hypothesis: String?) {}
+    override fun onError(exception: Exception?) {}
+    override fun onTimeout() {}
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        speechService?.stop()
+        speechService?.shutdown()
+        llmInference?.close()
+        tts.shutdown()
+        toneGen.release()
+        super.onDestroy()
+    }
+}
