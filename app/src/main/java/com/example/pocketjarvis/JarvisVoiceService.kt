@@ -261,3 +261,15 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     override fun onPartialResult(hypothesis: String?) {}
     override fun onFinalResult(hypothesis: String?) {}
     override fun onError(exception: Exception?) {}
+    override fun onTimeout() {}
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        speechService?.stop()
+        speechService?.shutdown()
+        llmInference?.close()
+        tts.shutdown()
+        toneGen.release()
+        super.onDestroy()
+    }
+}
