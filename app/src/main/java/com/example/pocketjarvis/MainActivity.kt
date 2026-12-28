@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
-import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
 import android.view.View
 import android.view.animation.LinearInterpolator
@@ -27,13 +26,15 @@ class MainActivity : AppCompatActivity() {
 
     private var isRunning = false
     private var speakErrorsMode = false
-    private var userTitle = "сэр" // "сэр" или "мэм"
-    private var currentTheme = 0 // 0 = Mark I (Cyan), 1 = Mark II (Silver/Blue), 2 = Mark III (Red/Gold)
+    private var userTitle = "сэр"
+    private var currentTheme = 0
 
     private lateinit var rootLayout: LinearLayout
     private lateinit var tvHeader: TextView
     private lateinit var tvStatusBadge: TextView
+    private lateinit var reactorContainer: FrameLayout
     private lateinit var reactorView: ArcReactorView
+    private lateinit var chatScroll: ScrollView
     private lateinit var tvConsole: TextView
     private lateinit var etCommand: EditText
     private lateinit var btnSend: Button
@@ -44,7 +45,7 @@ class MainActivity : AppCompatActivity() {
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val text = intent?.getStringExtra("ERROR_TEXT") ?: return
-            tvConsole.text = text
+            appendChatMessage(text)
             if (text.contains("Системы запущены") || text.contains("слушаю")) {
                 tvStatusBadge.text = "● СИСТЕМА ОНЛАЙН"
                 reactorView.setActive(true)
@@ -73,7 +74,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(36, 48, 36, 32)
         }
 
-        // Верхняя панель: заголовок и кнопка Меню
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -111,41 +111,30 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnMenu)
         rootLayout.addView(topBar)
 
-        // Центральный блок: Дуговой реактор
-        val reactorContainer = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                520
-            ).apply {
-                topMargin = 20
-                bottomMargin = 20
-            }
-        }
-
-                reactorView = ArcReactorView(this).apply {
+        reactorContainer = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
-            layoutParams = FrameLayout.LayoutParams(460, 460, Gravity.CENTER)
-            setOnClickListener {
-                if (!isRunning) {
-                    checkPermissionsAndStart()
-                } else {
-                    stopJarvisService()
-                }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                460
+            ).apply {
+                topMargin = 16
+                bottomMargin = 16
             }
-                }
-                
+            setOnClickListener { toggleReactor() }
+        }
+
+        reactorView = ArcReactorView(this).apply {
+            isClickable = true
+            isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(420, 420, Gravity.CENTER)
+            setOnClickListener { toggleReactor() }
+        }
 
         reactorContainer.addView(reactorView)
         rootLayout.addView(reactorContainer)
 
-        // Консоль статуса и ошибок
-        tvConsole = TextView(this).apply {
-            text = "Нажмите на Дуговой Реактор в центре для запуска систем, $userTitle."
-            textSize = 13f
-            typeface = Typeface.MONOSPACE
-            setPadding(28, 24, 28, 24)
-            movementMethod = ScrollingMovementMethod()
+        chatScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
@@ -154,9 +143,21 @@ class MainActivity : AppCompatActivity() {
                 bottomMargin = 20
             }
         }
-        rootLayout.addView(tvConsole)
 
-        // Нижняя панель ручного ввода команды (как кнопка клавиатуры в jarvis-2-0-1)
+        tvConsole = TextView(this).apply {
+            text = "Нажмите на Дуговой Реактор в центре для запуска систем, $userTitle."
+            textSize = 14f
+            typeface = Typeface.MONOSPACE
+            setPadding(28, 24, 28, 24)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        chatScroll.addView(tvConsole)
+        rootLayout.addView(chatScroll)
+
         val inputBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -190,6 +191,19 @@ class MainActivity : AppCompatActivity() {
         setContentView(rootLayout)
     }
 
+    private fun toggleReactor() {
+        if (!isRunning) {
+            checkPermissionsAndStart()
+        } else {
+            stopJarvisService()
+        }
+    }
+
+    private fun appendChatMessage(msg: String) {
+        val current = tvConsole.text.toString()
+        tvConsole.text = if (current.isEmpty()) msg else "$current\n\n$msg"
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
     private fun showJarvisMenu() {
         val errorModeLabel = if (speakErrorsMode) "Ошибки: В наушники (голосом)" else "Ошибки: Текстом на экран"
         val themeNames = arrayOf("Mark I (Неоновый синий)", "Mark II (Стальной лед)", "Mark III (Красно-золотой)")
@@ -198,7 +212,8 @@ class MainActivity : AppCompatActivity() {
             "👤 Обращение: ${userTitle.replaceFirstChar { it.uppercase() }}",
             "🔊 $errorModeLabel",
             "📝 Мои заметки (memory.txt)",
-            "📋 Скопировать текст из консоли",
+            "🧹 Очистить окно чата",
+            "📋 Скопировать текст из чата",
             "⏹ Остановить службы"
         )
 
@@ -228,12 +243,13 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "Вывод ошибок: $modeText", Toast.LENGTH_SHORT).show()
                     }
                     3 -> showNotesDialog()
-                    4 -> {
+                    4 -> tvConsole.text = "Чат очищен, $userTitle."
+                    5 -> {
                         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("JarvisLog", tvConsole.text))
                         Toast.makeText(this, "Скопировано в буфер обмена", Toast.LENGTH_SHORT).show()
                     }
-                    5 -> stopJarvisService()
+                    6 -> stopJarvisService()
                 }
             }
             .show()
@@ -262,7 +278,7 @@ class MainActivity : AppCompatActivity() {
                     memoryFile.writeText(editBox.text.toString(), Charsets.UTF_8)
                     Toast.makeText(this, "Память обновлена, $userTitle", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
-                    tvConsole.text = "Не удалось сохранить заметки: ${e.message}"
+                    appendChatMessage("Не удалось сохранить заметки: ${e.message}")
                 }
             }
             .setNegativeButton("Отмена", null)
@@ -299,22 +315,30 @@ class MainActivity : AppCompatActivity() {
         etCommand.setTextColor(primaryColor)
         etCommand.setHintTextColor(Color.argb(120, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)))
 
-        val panelBg = GradientDrawable().apply {
+        chatScroll.background = GradientDrawable().apply {
             setColor(panelColor)
             cornerRadius = 24f
             setStroke(2, primaryColor)
         }
-        tvConsole.background = panelBg
-        etCommand.background = panelBg
 
-        val btnBg = GradientDrawable().apply {
+        etCommand.background = GradientDrawable().apply {
+            setColor(panelColor)
+            cornerRadius = 24f
+            setStroke(2, primaryColor)
+        }
+
+        btnMenu.background = GradientDrawable().apply {
             setColor(panelColor)
             cornerRadius = 20f
             setStroke(2, primaryColor)
         }
-        btnMenu.background = btnBg
         btnMenu.setTextColor(primaryColor)
-        btnSend.background = btnBg
+
+        btnSend.background = GradientDrawable().apply {
+            setColor(panelColor)
+            cornerRadius = 20f
+            setStroke(2, primaryColor)
+        }
         btnSend.setTextColor(primaryColor)
 
         reactorView.setThemeColor(primaryColor)
@@ -338,7 +362,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            tvConsole.text = "Откроются настройки: включите «Доступ ко всем файлам» для PocketJarvis и нажмите на Реактор снова."
+            appendChatMessage("Откроются настройки: включите «Доступ ко всем файлам» для PocketJarvis и вернитесь назад.")
             val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                 data = Uri.parse("package:$packageName")
             }
@@ -346,9 +370,22 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        startJarvisNow()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            checkPermissionsAndStart()
+        } else {
+            appendChatMessage("Для работы требуется разрешение на микрофон, $userTitle.")
+        }
+    }
+
+    private fun startJarvisNow() {
         isRunning = true
         tvStatusBadge.text = "◌ ИНИЦИАЛИЗАЦИЯ..."
-        tvConsole.text = "Загрузка нейросети и голосовых модулей, $userTitle..."
+        appendChatMessage("Запуск нейросети и голосовых модулей, $userTitle...")
         reactorView.setActive(true)
         startReactorRotation()
 
@@ -367,7 +404,7 @@ class MainActivity : AppCompatActivity() {
         isRunning = false
         stopService(Intent(this, JarvisVoiceService::class.java))
         tvStatusBadge.text = "○ СИСТЕМА ОТКЛЮЧЕНА"
-        tvConsole.text = "Все службы остановлены, $userTitle."
+        appendChatMessage("Все службы остановлены, $userTitle.")
         reactorView.setActive(false)
         reactorAnimator?.cancel()
     }
@@ -390,7 +427,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Сначала запустите реактор, $userTitle", Toast.LENGTH_SHORT).show()
             return
         }
-        tvConsole.text = "Вы: $command\nОбработка запроса..."
+        appendChatMessage("Вы: $command")
         val intent = Intent(this, JarvisVoiceService::class.java).apply {
             putExtra("TEXT_COMMAND", command)
         }
@@ -422,45 +459,3 @@ class MainActivity : AppCompatActivity() {
         unregisterReceiver(statusReceiver)
     }
 
-    class ArcReactorView(context: Context) : View(context) {
-        private var mainColor = Color.parseColor("#00E5FF")
-        private var active = false
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        fun setThemeColor(color: Int) {
-            mainColor = color
-            invalidate()
-        }
-
-        fun setActive(isActive: Boolean) {
-            active = isActive
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val maxR = minOf(cx, cy) - 16f
-
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 6f
-            paint.color = mainColor
-            paint.alpha = if (active) 255 else 110
-            canvas.drawCircle(cx, cy, maxR, paint)
-
-            paint.strokeWidth = 14f
-            val rect = RectF(cx - maxR * 0.78f, cy - maxR * 0.78f, cx + maxR * 0.78f, cy + maxR * 0.78f)
-            for (i in 0 until 8) {
-                canvas.drawArc(rect, i * 45f + 6f, 33f, false, paint)
-            }
-
-            paint.strokeWidth = 4f
-            canvas.drawCircle(cx, cy, maxR * 0.52f, paint)
-
-            paint.style = Paint.Style.FILL
-            paint.alpha = if (active) 210 else 60
-            canvas.drawCircle(cx, cy, maxR * 0.34f, paint)
-        }
-    }
-}
