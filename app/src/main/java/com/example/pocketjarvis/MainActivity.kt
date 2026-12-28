@@ -262,3 +262,202 @@ class MainActivity : AppCompatActivity() {
                     tvConsole.text = "Не удалось сохранить заметки: ${e.message}"
                 }
             }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun applyTheme(themeId: Int) {
+        val bgColor: Int
+        val primaryColor: Int
+        val panelColor: Int
+
+        when (themeId) {
+            1 -> {
+                bgColor = Color.parseColor("#0D131A")
+                primaryColor = Color.parseColor("#B0E0E6")
+                panelColor = Color.parseColor("#16202A")
+            }
+            2 -> {
+                bgColor = Color.parseColor("#180808")
+                primaryColor = Color.parseColor("#FFB300")
+                panelColor = Color.parseColor("#2A1010")
+            }
+            else -> {
+                bgColor = Color.parseColor("#050B14")
+                primaryColor = Color.parseColor("#00E5FF")
+                panelColor = Color.parseColor("#0B192C")
+            }
+        }
+
+        rootLayout.setBackgroundColor(bgColor)
+        tvHeader.setTextColor(primaryColor)
+        tvStatusBadge.setTextColor(primaryColor)
+        tvConsole.setTextColor(primaryColor)
+        etCommand.setTextColor(primaryColor)
+        etCommand.setHintTextColor(Color.argb(120, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor)))
+
+        val panelBg = GradientDrawable().apply {
+            setColor(panelColor)
+            cornerRadius = 24f
+            setStroke(2, primaryColor)
+        }
+        tvConsole.background = panelBg
+        etCommand.background = panelBg
+
+        val btnBg = GradientDrawable().apply {
+            setColor(panelColor)
+            cornerRadius = 20f
+            setStroke(2, primaryColor)
+        }
+        btnMenu.background = btnBg
+        btnMenu.setTextColor(primaryColor)
+        btnSend.background = btnBg
+        btnSend.setTextColor(primaryColor)
+
+        reactorView.setThemeColor(primaryColor)
+    }
+
+    private fun checkPermissionsAndStart() {
+        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            perms.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            tvConsole.text = "Откроются настройки: включите «Доступ ко всем файлам» для PocketJarvis и нажмите на Реактор снова."
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+            return
+        }
+
+        isRunning = true
+        tvStatusBadge.text = "◌ ИНИЦИАЛИЗАЦИЯ..."
+        tvConsole.text = "Загрузка нейросети и голосовых модулей, $userTitle..."
+        reactorView.setActive(true)
+        startReactorRotation()
+
+        val serviceIntent = Intent(this, JarvisVoiceService::class.java).apply {
+            putExtra("SPEAK_ERRORS", speakErrorsMode)
+            putExtra("USER_TITLE", userTitle)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
+    }
+
+    private fun stopJarvisService() {
+        isRunning = false
+        stopService(Intent(this, JarvisVoiceService::class.java))
+        tvStatusBadge.text = "○ СИСТЕМА ОТКЛЮЧЕНА"
+        tvConsole.text = "Все службы остановлены, $userTitle."
+        reactorView.setActive(false)
+        reactorAnimator?.cancel()
+    }
+
+    private fun syncSettingsWithService() {
+        if (!isRunning) return
+        val intent = Intent(this, JarvisVoiceService::class.java).apply {
+            putExtra("SPEAK_ERRORS", speakErrorsMode)
+            putExtra("USER_TITLE", userTitle)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    private fun sendTextCommandToService(command: String) {
+        if (!isRunning) {
+            Toast.makeText(this, "Сначала запустите реактор, $userTitle", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tvConsole.text = "Вы: $command\nОбработка запроса..."
+        val intent = Intent(this, JarvisVoiceService::class.java).apply {
+            putExtra("TEXT_COMMAND", command)
+        }
+        startService(intent)
+    }
+
+    private fun startReactorRotation() {
+        reactorAnimator?.cancel()
+        reactorAnimator = ObjectAnimator.ofFloat(reactorView, "rotation", 0f, 360f).apply {
+            duration = 12000
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            start()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val filter = IntentFilter("JARVIS_ERROR_EVENT")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(statusReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(statusReceiver, filter)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        unregisterReceiver(statusReceiver)
+    }
+
+    class ArcReactorView(context: Context) : View(context) {
+        private var mainColor = Color.parseColor("#00E5FF")
+        private var active = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        fun setThemeColor(color: Int) {
+            mainColor = color
+            invalidate()
+        }
+
+        fun setActive(isActive: Boolean) {
+            active = isActive
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val maxR = minOf(cx, cy) - 16f
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 6f
+            paint.color = mainColor
+            paint.alpha = if (active) 255 else 110
+            canvas.drawCircle(cx, cy, maxR, paint)
+
+            paint.strokeWidth = 14f
+            val rect = RectF(cx - maxR * 0.78f, cy - maxR * 0.78f, cx + maxR * 0.78f, cy + maxR * 0.78f)
+            for (i in 0 until 8) {
+                canvas.drawArc(rect, i * 45f + 6f, 33f, false, paint)
+            }
+
+            paint.strokeWidth = 4f
+            canvas.drawCircle(cx, cy, maxR * 0.52f, paint)
+
+            paint.style = Paint.Style.FILL
+            paint.alpha = if (active) 210 else 60
+            canvas.drawCircle(cx, cy, maxR * 0.34f, paint)
+        }
+    }
+}
