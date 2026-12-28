@@ -1,33 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://android.com"
-    xmlns:tools="http://android.com">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Разрешения на интернет -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-
-    <!-- Разрешения на микрофон и фоновую работу -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-
-    <!-- Разрешения на доступ к файлам (для моделей и базы законов) -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
-        
+        android:label="PocketJarvis"
         android:supportsRtl="true"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Theme.AppCompat.NoActionBar">
 
-        <!-- Главный экран приложения -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -38,7 +29,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Сервис доступа к экрану (AccessibilityService) -->
         <service
             android:name=".JarvisScreenService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
