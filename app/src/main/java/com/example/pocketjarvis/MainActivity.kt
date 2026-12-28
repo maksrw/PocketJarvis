@@ -458,4 +458,46 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         unregisterReceiver(statusReceiver)
     }
+    class ArcReactorView(context: Context) : View(context) {
+        private var mainColor = Color.parseColor("#00E5FF")
+        private var active = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        fun setThemeColor(color: Int) {
+            mainColor = color
+            invalidate()
+        }
+
+        fun setActive(isActive: Boolean) {
+            active = isActive
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val maxR = minOf(cx, cy) - 16f
+
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 6f
+            paint.color = mainColor
+            paint.alpha = if (active) 255 else 110
+            canvas.drawCircle(cx, cy, maxR, paint)
+
+            paint.strokeWidth = 14f
+            val rect = RectF(cx - maxR * 0.78f, cy - maxR * 0.78f, cx + maxR * 0.78f, cy + maxR * 0.78f)
+            for (i in 0 until 8) {
+                canvas.drawArc(rect, i * 45f + 6f, 33f, false, paint)
+            }
+
+            paint.strokeWidth = 4f
+            canvas.drawCircle(cx, cy, maxR * 0.52f, paint)
+
+            paint.style = Paint.Style.FILL
+            paint.alpha = if (active) 210 else 60
+            canvas.drawCircle(cx, cy, maxR * 0.34f, paint)
+        }
+    }
+}
 
