@@ -131,7 +131,49 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private fun handleScreenControl(command: String): Boolean {
         val acc = JarvisAccessibilityService.instance
 
-        // Команды автокликера
+        // 1. Экспериментальный анализ числовых рядов (SMA и RSI)
+        if (command.contains("начни анализ") || command.contains("запусти трекер") || command.contains("собирай данные")) {
+            if (acc == null) {
+                val msg = "Включите PocketJarvis в разделе Специальные возможности телефона, $userTitle."
+                sendStatusToUi(msg)
+                speak(msg)
+                return true
+            }
+            acc.startSeriesTracker()
+            val msg = "Сбор числового ряда с экрана запущен, $userTitle. Откройте окно с цифрами и подождите несколько обновлений."
+            sendStatusToUi(msg)
+            speak(msg)
+            return true
+        }
+
+        if (command.contains("анализ ряда") || command.contains("покажи статистику") || command.contains("расчет индикаторов") || command.contains("расчёт индикаторов")) {
+            if (acc == null) {
+                val msg = "Служба чтения экрана не активна, $userTitle."
+                sendStatusToUi(msg)
+                speak(msg)
+                return true
+            }
+            val report = acc.getSeriesAnalysisReport()
+            sendStatusToUi("Статистика ряда: $report")
+            if (llmInference != null && !report.startsWith("Недостаточно")) {
+                isThinking = true
+                speechService?.setPause(true)
+                generateReply("Кратко озвучь вслух эту техническую статистику ряда без финансовых советов: $report")
+            } else {
+                speak(report)
+            }
+            return true
+        }
+
+        if (command.contains("стоп анализ") || command.contains("останови трекер") || command.contains("сбрось ряд")) {
+            acc?.stopSeriesTracker()
+            val msg = "Сбор числового ряда остановлен, $userTitle."
+            sendStatusToUi(msg)
+            speak(msg)
+            return true
+        }
+
+        // 2. Команды автокликера
         if (command.contains("включи кликер") || command.contains("запусти кликер") || command.contains("начни кликать")) {
             if (acc == null) {
                 val msg = "Включите PocketJarvis в разделе Специальные возможности телефона, $userTitle."
@@ -154,7 +196,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             return true
         }
 
-        // Свайпы по экрану
+        // 3. Свайпы по экрану
         val swipePrefixes = listOf("листай ", "свайп ", "прокрути ")
         val matchedSwipe = swipePrefixes.firstOrNull { command.startsWith(it) }
         if (matchedSwipe != null) {
@@ -171,7 +213,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             }
         }
 
-        // Системные кнопки Назад / Домой
+        // 4. Системные кнопки Назад / Домой
         if (command == "назад" || command == "вернись") {
             acc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             return true
@@ -181,7 +223,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             return true
         }
 
-        // Нажатие на любую кнопку по тексту
+        // 5. Нажатие на любую кнопку по тексту
         val tapPrefixes = listOf("нажми ", "кликни ", "выбери ")
         val matchedTap = tapPrefixes.firstOrNull { command.startsWith(it) }
         if (matchedTap != null) {
@@ -250,7 +292,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             .take(3)
             .joinToString("\n---\n") { it.second }
 
-        return "Выдержки из юридической базы пользователя:\n${topMatches.take(1600)}\n\n"
+        return "Выдержки из базы знаний пользователя:\n${topMatches.take(1600)}\n\n"
     }
 
     private fun evaluateBlock(block: String, sourceName: String, keywords: List<String>, results: MutableList<Pair<Int, String>>) {
@@ -312,10 +354,8 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private fun processUserCommand(rawCommand: String) {
         val command = rawCommand.trim().lowercase()
 
-        // 1. Сначала проверяем команды управления экраном и играми
         if (handleScreenControl(command)) return
 
-        // 2. Затем проверяем открытие приложений
         val openPrefixes = listOf("открой ", "запусти ", "включи ")
         val matchedOpen = openPrefixes.firstOrNull { command.startsWith(it) }
         if (matchedOpen != null) {
@@ -323,7 +363,6 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             if (tryOpenApp(appName)) return
         }
 
-        // 3. Иначе отправляем запрос нейросети Gemma 2
         if (llmInference == null) {
             sendStatusToUi("Нейросеть ещё загружается, $userTitle. Подождите немного.")
             return
@@ -332,49 +371,3 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         isThinking = true
         speechService?.setPause(true)
         toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
-        generateReply(rawCommand)
-    }
-
-    private fun tryOpenApp(spokenName: String): Boolean {
-        val pm = packageManager
-        val aliases = mapOf(
-            "телеграм" to "telegram",
-            "телеграмм" to "telegram",
-            "ватсап" to "whatsapp",
-            "вотсап" to "whatsapp",
-            "ютуб" to "youtube",
-            "ютюб" to "youtube",
-            "браузер" to "chrome",
-            "хром" to "chrome",
-            "настройки" to "settings",
-            "калькулятор" to "calculator",
-            "камеру" to "camera",
-            "камера" to "camera",
-            "галерею" to "gallery",
-            "галерея" to "gallery",
-            "карты" to "maps"
-        )
-        val searchName = aliases[spokenName] ?: spokenName
-
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        val apps = pm.queryIntentActivities(mainIntent, 0)
-        for (info in apps) {
-            val label = info.loadLabel(pm).toString().lowercase()
-            val pkg = info.activityInfo.packageName.lowercase()
-            if (label.contains(searchName) || pkg.contains(searchName)) {
-                val launchIntent = pm.getLaunchIntentForPackage(info.activityInfo.packageName)
-                if (launchIntent != null) {
-                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(launchIntent)
-                    val msg = "Открываю ${info.loadLabel(pm)}, $userTitle."
-                    sendStatusToUi(msg)
-                    speak(msg)
-                    return true
-                }
-            }
-        }
-        return false
-    }
-
