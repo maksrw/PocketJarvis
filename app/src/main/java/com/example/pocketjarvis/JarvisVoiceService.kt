@@ -8,9 +8,7 @@ import android.os.IBinder
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
-import de.kherud.llama.InferenceParameters
-import de.kherud.llama.LlamaModel
-import de.kherud.llama.ModelParameters
+import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -24,10 +22,10 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
 
     private var speechService: SpeechService? = null
     private lateinit var tts: TextToSpeech
-    private var llamaModel: LlamaModel? = null
+    private var llmInference: LlmInference? = null
     private var isSpeaking = false
 
-    private val llmModelPath = "/storage/emulated/0/Download/model.gguf"
+    private val llmModelPath = "/storage/emulated/0/Download/gemma2-2b-it-cpu-int8.task"
     private val voskModelPath = "/storage/emulated/0/Download/vosk-model-small-ru-0.22"
 
     override fun onCreate() {
@@ -65,14 +63,14 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             try {
                 speak("Загружаю нейросеть, подождите несколько секунд.")
                 if (!File(llmModelPath).exists()) {
-                    speak("Файл model.gguf не найден в папке загрузок.")
+                    speak("Файл модели не найден в папке загрузок.")
                     return@thread
                 }
-                val modelParams = ModelParameters()
-                    .setModelFilePath(llmModelPath)
-                    .setNCpuThreads(6)
-                    .setCtxSize(1024)
-                llamaModel = LlamaModel(modelParams)
+                val options = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(llmModelPath)
+                    .setMaxTokens(512)
+                    .build()
+                llmInference = LlmInference.createFromOptions(this, options)
 
                 val voskModel = Model(voskModelPath)
                 val recognizer = Recognizer(voskModel, 16000.0f)
@@ -98,19 +96,10 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private fun generateReply(prompt: String) {
         thread {
             try {
-                val fullPrompt = "<|im_start|>system\nТы голосовой ассистент. Отвечай на русском языке кратко, в 1-2 предложения, без списков и смайлов.<|im_end|>\n<|im_start|>user\n$prompt<|im_end|>\n<|im_start|>assistant\n"
-                val infParams = InferenceParameters(fullPrompt)
-                    .setTemperature(0.6f)
-                    .setNPredict(120)
-                    .setStopStrings("<|im_end|>")
-
-                val reply = StringBuilder()
-                for (output in llamaModel!!.generate(infParams)) {
-                    reply.append(output)
-                }
-                val cleanReply = reply.toString().trim()
-                if (cleanReply.isNotEmpty()) {
-                    speak(cleanReply)
+                val fullPrompt = "Отвечай на русском языке кратко, в 1-2 предложения, без смайлов и списков. Вопрос: $prompt"
+                val reply = llmInference?.generateResponse(fullPrompt)?.trim() ?: ""
+                if (reply.isNotEmpty()) {
+                    speak(reply)
                 } else {
                     speechService?.setPause(false)
                 }
@@ -155,7 +144,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     override fun onDestroy() {
         speechService?.stop()
         speechService?.shutdown()
-        llamaModel?.close()
+        llmInference?.close()
         tts.shutdown()
         super.onDestroy()
     }
