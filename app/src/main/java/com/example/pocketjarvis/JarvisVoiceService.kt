@@ -1,5 +1,6 @@
 package com.example.pocketjarvis
 
+import android.accessibilityservice.AccessibilityService
 import android.app.*
 import android.content.Intent
 import android.media.AudioManager
@@ -34,6 +35,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
 
     private val llmModelPath = "/storage/emulated/0/Download/gemma2-2b-it-cpu-int8.task"
     private val voskModelPath = "/storage/emulated/0/Download/vosk-model-small-ru-0.22"
+    private val lawsFolderPath = "/storage/emulated/0/Download/laws"
 
     override fun onCreate() {
         super.onCreate()
@@ -91,6 +93,11 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private fun loadModelsAndStart() {
         thread {
             try {
+                val lawsDir = File(lawsFolderPath)
+                if (!lawsDir.exists()) {
+                    lawsDir.mkdirs()
+                }
+
                 speak("Загружаю нейросеть, подождите несколько секунд, $userTitle.")
                 if (!File(llmModelPath).exists()) {
                     handleError(Exception("Файл модели не найден: $llmModelPath"))
@@ -103,7 +110,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
 
                 val options = LlmInference.LlmInferenceOptions.builder()
                     .setModelPath(llmModelPath)
-                    .setMaxTokens(160)
+                    .setMaxTokens(220)
                     .build()
                 llmInference = LlmInference.createFromOptions(this, options)
 
@@ -112,7 +119,8 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
                 speechService = SpeechService(recognizer, 16000.0f)
                 speechService?.startListening(this)
 
-                val readyMsg = "Системы запущены. К вашим услугам, $userTitle. Я слушаю."
+                val lawsCount = lawsDir.listFiles { f -> f.extension.equals("txt", true) }?.size ?: 0
+                val readyMsg = "Системы запущены. База законов: $lawsCount файлов. К вашим услугам, $userTitle."
                 sendStatusToUi(readyMsg)
                 speak(readyMsg)
             } catch (e: Exception) {
@@ -120,6 +128,144 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             }
         }
     }
+    private fun handleScreenControl(command: String): Boolean {
+        val acc = JarvisAccessibilityService.instance
+
+        // Команды автокликера
+        if (command.contains("включи кликер") || command.contains("запусти кликер") || command.contains("начни кликать")) {
+            if (acc == null) {
+                val msg = "Включите PocketJarvis в разделе Специальные возможности телефона, $userTitle."
+                sendStatusToUi(msg)
+                speak(msg)
+                return true
+            }
+            acc.startAutoClicker()
+            val msg = "Автокликер активирован, $userTitle."
+            sendStatusToUi(msg)
+            speak(msg)
+            return true
+        }
+
+        if (command.contains("стоп кликер") || command.contains("останови кликер") || command.contains("выключи кликер") || command.contains("хватит кликать")) {
+            acc?.stopAutoClicker()
+            val msg = "Автокликер остановлен, $userTitle."
+            sendStatusToUi(msg)
+            speak(msg)
+            return true
+        }
+
+        // Свайпы по экрану
+        val swipePrefixes = listOf("листай ", "свайп ", "прокрути ")
+        val matchedSwipe = swipePrefixes.firstOrNull { command.startsWith(it) }
+        if (matchedSwipe != null) {
+            if (acc == null) {
+                val msg = "Включите PocketJarvis в Специальных возможностях, $userTitle."
+                sendStatusToUi(msg)
+                speak(msg)
+                return true
+            }
+            val dir = command.removePrefix(matchedSwipe).trim()
+            if (dir in listOf("вниз", "вверх", "влево", "вправо")) {
+                acc.performSwipe(dir)
+                return true
+            }
+        }
+
+        // Системные кнопки Назад / Домой
+        if (command == "назад" || command == "вернись") {
+            acc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            return true
+        }
+        if (command == "домой" || command == "на главный экран") {
+            acc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            return true
+        }
+
+        // Нажатие на любую кнопку по тексту
+        val tapPrefixes = listOf("нажми ", "кликни ", "выбери ")
+        val matchedTap = tapPrefixes.firstOrNull { command.startsWith(it) }
+        if (matchedTap != null) {
+            if (acc == null) {
+                val msg = "Включите PocketJarvis в Специальных возможностях, $userTitle."
+                sendStatusToUi(msg)
+                speak(msg)
+                return true
+            }
+            val target = command.removePrefix(matchedTap).trim()
+            val clicked = acc.clickNodeByText(target)
+            val msg = if (clicked) "Нажал «$target», $userTitle." else "Кнопка «$target» не найдена на экране, $userTitle."
+            sendStatusToUi(msg)
+            speak(msg)
+            return true
+        }
+
+        return false
+    }
+
+    private fun searchLegalKnowledge(query: String): String {
+        val lawsDir = File(lawsFolderPath)
+        if (!lawsDir.exists() || !lawsDir.isDirectory) return ""
+
+        val stopWords = setOf("что", "как", "где", "когда", "какой", "какая", "какие", "по", "за", "на", "в", "и", "или", "для", "про", "ли", "мне", "скажи", "расскажи", "статья", "статье", "ст")
+        val keywords = query.lowercase()
+            .replace(Regex("[^а-яёa-z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 && it !in stopWords }
+
+        if (keywords.isEmpty()) return ""
+
+        val scoredBlocks = mutableListOf<Pair<Int, String>>()
+        val txtFiles = lawsDir.listFiles { f -> f.isFile && f.extension.equals("txt", true) } ?: return ""
+
+        for (file in txtFiles) {
+            try {
+                val buffer = StringBuilder()
+                file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (line in lines) {
+                        val trimmed = line.trim()
+                        if (trimmed.isEmpty()) {
+                            if (buffer.isNotEmpty()) {
+                                evaluateBlock(buffer.toString(), file.nameWithoutExtension, keywords, scoredBlocks)
+                                buffer.clear()
+                            }
+                        } else {
+                            if (buffer.isNotEmpty()) buffer.append(" ")
+                            buffer.append(trimmed)
+                            if (buffer.length > 700) {
+                                evaluateBlock(buffer.toString(), file.nameWithoutExtension, keywords, scoredBlocks)
+                                buffer.clear()
+                            }
+                        }
+                    }
+                    if (buffer.isNotEmpty()) {
+                        evaluateBlock(buffer.toString(), file.nameWithoutExtension, keywords, scoredBlocks)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (scoredBlocks.isEmpty()) return ""
+
+        val topMatches = scoredBlocks.sortedByDescending { it.first }
+            .take(3)
+            .joinToString("\n---\n") { it.second }
+
+        return "Выдержки из юридической базы пользователя:\n${topMatches.take(1600)}\n\n"
+    }
+
+    private fun evaluateBlock(block: String, sourceName: String, keywords: List<String>, results: MutableList<Pair<Int, String>>) {
+        val lower = block.lowercase()
+        var score = 0
+        for (kw in keywords) {
+            if (lower.contains(kw)) {
+                score += if (kw.any { it.isDigit() }) 5 else 2
+            }
+        }
+        if (score > 0) {
+            results.add(Pair(score, "[$sourceName] $block"))
+        }
+    }
+
     private fun handleError(e: Exception) {
         val errorText = "${e.javaClass.simpleName}: ${e.message}\n\n${e.stackTraceToString().take(800)}"
 
@@ -165,6 +311,11 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
 
     private fun processUserCommand(rawCommand: String) {
         val command = rawCommand.trim().lowercase()
+
+        // 1. Сначала проверяем команды управления экраном и играми
+        if (handleScreenControl(command)) return
+
+        // 2. Затем проверяем открытие приложений
         val openPrefixes = listOf("открой ", "запусти ", "включи ")
         val matchedOpen = openPrefixes.firstOrNull { command.startsWith(it) }
         if (matchedOpen != null) {
@@ -172,6 +323,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
             if (tryOpenApp(appName)) return
         }
 
+        // 3. Иначе отправляем запрос нейросети Gemma 2
         if (llmInference == null) {
             sendStatusToUi("Нейросеть ещё загружается, $userTitle. Подождите немного.")
             return
@@ -226,74 +378,3 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         return false
     }
 
-    private fun generateReply(prompt: String) {
-        thread {
-            try {
-                val memoryFile = File("/storage/emulated/0/Download/memory.txt")
-                val personalContext = if (memoryFile.exists()) {
-                    val content = memoryFile.readText(Charsets.UTF_8).take(1500)
-                    "Используй эти личные заметки пользователя для ответа:\n$content\n\n"
-                } else {
-                    ""
-                }
-
-                val fullPrompt = "${personalContext}Ты — голосовой ИИ-помощник Джарвис. Обращайся к пользователю «$userTitle», отвечай на русском языке вежливо и максимально кратко (1-2 предложения), без списков и символов. Вопрос: $prompt"
-                val reply = llmInference?.generateResponse(fullPrompt)?.trim() ?: ""
-                if (reply.isNotEmpty()) {
-                    sendStatusToUi("Джарвис: $reply")
-                    speak(reply)
-                } else {
-                    isThinking = false
-                    speechService?.setPause(false)
-                }
-            } catch (e: Exception) {
-                isThinking = false
-                speechService?.setPause(false)
-                handleError(e)
-            }
-        }
-    }
-
-    private fun speak(text: String) {
-        val params = Bundle()
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "JARVIS_ID")
-    }
-
-    private fun routeAudioToBluetooth() {
-        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        audioManager.startBluetoothSco()
-        audioManager.isBluetoothScoOn = true
-    }
-
-    private fun startForegroundNotification() {
-        val channelId = "jarvis_voice"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(channelId, "PocketJarvis", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
-
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setContentTitle("J.A.R.V.I.S. активен")
-            .setContentText("Жду команду «Джарвис» или «Слушай», $userTitle")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .build()
-
-        startForeground(1, notification)
-    }
-
-    override fun onPartialResult(hypothesis: String?) {}
-    override fun onFinalResult(hypothesis: String?) {}
-    override fun onError(exception: Exception?) {}
-    override fun onTimeout() {}
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onDestroy() {
-        speechService?.stop()
-        speechService?.shutdown()
-        llmInference?.close()
-        tts.shutdown()
-        toneGen.release()
-        super.onDestroy()
-    }
-}
