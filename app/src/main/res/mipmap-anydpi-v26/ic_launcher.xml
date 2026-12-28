@@ -1,5 +1,20 @@
-<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://android.com">
-    <background android:drawable="@android:color/black" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
-</adaptive-icon>
+<vector xmlns:android="http://android.com"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="3"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#00E5FF"
+        android:strokeWidth="6"
+        android:strokeLineCap="butt"
+        android:pathData="M54,31 A23,23 0 0,1 74,42 M77,54 A23,23 0 0,1 66,74 M54,77 A23,23 0 0,1 34,66 M31,54 A23,23 0 0,1 42,34" />
+    <path
+        android:fillColor="#80FFFF"
+        android:pathData="M54,43 A11,11 0 1,1 53.99,43 Z" />
+</vector>
