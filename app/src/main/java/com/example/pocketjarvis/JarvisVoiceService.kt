@@ -3,6 +3,7 @@ package com.example.pocketjarvis
 import android.app.*
 import android.content.Intent
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.IBinder
 import android.speech.tts.TextToSpeech
@@ -24,6 +25,8 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     private lateinit var tts: TextToSpeech
     private var llmInference: LlmInference? = null
     private var isSpeaking = false
+    private var isThinking = false
+    private val toneGen = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80)
 
     private val llmModelPath = "/storage/emulated/0/Download/gemma2-2b-it-cpu-int8.task"
     private val voskModelPath = "/storage/emulated/0/Download/vosk-model-small-ru-0.22"
@@ -38,6 +41,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale("ru", "RU")
+            tts.setSpeechRate(1.15f)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     isSpeaking = true
@@ -46,11 +50,13 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
 
                 override fun onDone(utteranceId: String?) {
                     isSpeaking = false
+                    isThinking = false
                     speechService?.setPause(false)
                 }
 
                 override fun onError(utteranceId: String?) {
                     isSpeaking = false
+                    isThinking = false
                     speechService?.setPause(false)
                 }
             })
@@ -68,7 +74,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
                 }
                 val options = LlmInference.LlmInferenceOptions.builder()
                     .setModelPath(llmModelPath)
-                    .setMaxTokens(512)
+                    .setMaxTokens(160)
                     .build()
                 llmInference = LlmInference.createFromOptions(this, options)
 
@@ -76,7 +82,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
                 val recognizer = Recognizer(voskModel, 16000.0f)
                 speechService = SpeechService(recognizer, 16000.0f)
                 speechService?.startListening(this)
-                speak("Системы запущены. Я слушаю.")
+                speak("Системы запущены. Скажите Джарвис или Слушай перед вопросом.")
             } catch (e: Exception) {
                 speak("Ошибка запуска: ${e.message}")
             }
@@ -84,26 +90,35 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
     }
 
     override fun onResult(hypothesis: String?) {
-        if (hypothesis.isNullOrEmpty() || isSpeaking) return
-        val userText = JSONObject(hypothesis).optString("text", "").trim()
+        if (hypothesis.isNullOrEmpty() || isSpeaking || isThinking) return
+        val rawText = JSONObject(hypothesis).optString("text", "").trim().lowercase()
 
-        if (userText.length > 2) {
+        // Реагируем только на слово-активатор, чтобы игнорировать шум и шорохи
+        val triggers = listOf("джарвис", "слушай", "ассистент")
+        val matchedTrigger = triggers.firstOrNull { rawText.startsWith(it) } ?: return
+
+        val question = rawText.removePrefix(matchedTrigger).trim()
+        if (question.length > 3) {
+            isThinking = true
             speechService?.setPause(true)
-            generateReply(userText)
+            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 150) // Короткий сигнал: вопрос принят
+            generateReply(question)
         }
     }
 
     private fun generateReply(prompt: String) {
         thread {
             try {
-                val fullPrompt = "Отвечай на русском языке кратко, в 1-2 предложения, без смайлов и списков. Вопрос: $prompt"
+                val fullPrompt = "Отвечай на русском языке максимально кратко, в 1-2 предложения, без списков и символов. Вопрос: $prompt"
                 val reply = llmInference?.generateResponse(fullPrompt)?.trim() ?: ""
                 if (reply.isNotEmpty()) {
                     speak(reply)
                 } else {
+                    isThinking = false
                     speechService?.setPause(false)
                 }
             } catch (e: Exception) {
+                isThinking = false
                 speak("Сбой генерации.")
             }
         }
@@ -128,7 +143,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
 
         val notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("PocketJarvis активен")
-            .setContentText("Голосовой цикл работает в фоне")
+            .setContentText("Жду команду «Джарвис» или «Слушай»")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
 
@@ -146,6 +161,7 @@ class JarvisVoiceService : Service(), RecognitionListener, TextToSpeech.OnInitLi
         speechService?.shutdown()
         llmInference?.close()
         tts.shutdown()
+        toneGen.release()
         super.onDestroy()
     }
 }
